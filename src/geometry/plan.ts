@@ -82,6 +82,50 @@ export function overlaps(a: readonly Point[], b: readonly Point[]): boolean {
   return true;
 }
 
+export interface Box {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export function boxFromCorners(first: Point, second: Point): Box {
+  return {
+    minX: Math.min(first[0], second[0]),
+    minY: Math.min(first[1], second[1]),
+    maxX: Math.max(first[0], second[0]),
+    maxY: Math.max(first[1], second[1])
+  };
+}
+
+export function boxRing(box: Box): Point[] {
+  return [
+    [box.minX, box.minY],
+    [box.maxX, box.minY],
+    [box.maxX, box.maxY],
+    [box.minX, box.maxY]
+  ];
+}
+
+/**
+ * Box selection test. A component is selected only when its outline shares a
+ * positive-area intersection with the selection rectangle. Edge contact,
+ * corner-only tangency and degenerate (zero-width/height) boxes do not
+ * select, mirroring the clash rule that contact along an edge is allowed.
+ */
+export function boxOverlaps(ring: readonly Point[], box: Box): boolean {
+  const values = [box.minX, box.minY, box.maxX, box.maxY];
+  if (values.some(value => typeof value !== "number" || !Number.isFinite(value))) {
+    throw new Error("Invalid selection box");
+  }
+  if (box.maxX - box.minX <= EPSILON || box.maxY - box.minY <= EPSILON) return false;
+  return overlaps(ring, boxRing(box));
+}
+
+/** Vocabulary aliases for the same strict positive-area box test. */
+export const boxIntersects = boxOverlaps;
+export const rectOverlaps = boxOverlaps;
+
 export function canonicalRing(ring: readonly Point[]): string {
   const vertices = ring.map(([x, y]) => `${Math.round(x * 1000)},${Math.round(y * 1000)}`);
   const orders = [vertices, [...vertices].reverse()];

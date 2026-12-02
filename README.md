@@ -16,9 +16,15 @@ Open http://127.0.0.1:4177/ after starting the application. The server listens o
 ## Try the North Hall review
 
 1. Choose A101 r2. Toggle **Previous edition** to compare its rotated local drawing against r1 in site coordinates. Click the North partition or select it from **Visible component** to see its r1 approval basis. Hiding Partitions removes those parts from hit testing.
-2. Select each half of the divided service core, add a review note, and accept it. The west half carries the original `core` ID and requires a new conclusion.
+2. Select each half of the divided service core, add a review note, and accept it. The west half carries the original `core` ID and requires a new conclusion. You can also drag a box over the plan to select several visible components at once and record one shared conclusion in a single joint review.
 3. Read each unresolved cross-discipline clash and enter a resolution note. The default candidate contains two clashes. Switch to M101 r2 to inspect the reroute. Preview state follows the edition explicitly chosen with **Use for release**.
 4. Issue the complete candidate. **Evidence** shows which exact review supplied each conclusion and which addresses were used as references. **Download** delivers the frozen drawing geometry, controls and review evidence. Selecting a different live edition leaves prior packages usable.
+
+### Box-select batch conclusions
+
+Drag a rectangle on the plan (a plain click still inspects one component). The box is evaluated in site coordinates against the edition currently displayed only: the dashed **Previous edition** overlay is a separate catalog drawing and can never enter the selection, and layers unchecked in **Visible layers** are excluded (batch members on a layer you hide afterwards are pruned). A component matches only when its outline and the box share a positive-area intersection — an edge-sharing or corner-only tangency, or a zero-size box, selects nothing.
+
+The batch form posts the selected addresses with each component's captured fingerprint to `/api/review-batch` (also accepted as `/api/batch-review`, `/api/reviewBatch`, `/api/batchReview`, `/api/batch`, or as a `targets` array on `/api/review`; `/api/box` performs the read-only geometry selection from query or JSON body). Before anything is written, the server re-resolves every target against the current candidate: the sheet's active edition must equal the selected edition and the live fingerprint must equal the captured one. If any member's edition or fingerprint was replaced, the whole batch is rejected (HTTP 400; a stale workspace generation is 409) and no review or session is persisted. A successful batch creates one `ReviewSession` (same `serial` and `sessionId` on every new `Review`), while each review keeps that component's own fingerprint. `GET /api/sessions` and `GET /api/sessions/:id` (`/api/batches` aliases) return the shared session with per-component fingerprints, and `GET /api/reviews?sheet=&edition=&component=` queries a component's review history; issued packages embed the sessions and the linked reviews.
 
 ## Drawing input
 

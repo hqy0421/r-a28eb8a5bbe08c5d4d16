@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { assertConvex, canonicalRing, contains, register, transform } from "../geometry/plan.ts";
-import type { Control, Matrix, Point } from "../geometry/plan.ts";
+import { assertConvex, boxOverlaps, canonicalRing, contains, register, transform } from "../geometry/plan.ts";
+import type { Box, Control, Matrix, Point } from "../geometry/plan.ts";
+
+export type { Box };
 
 export interface Target { sheet: string; edition: string; component: string }
 export interface Layer { id: string; label: string; color: string }
@@ -115,3 +117,23 @@ export function hit(drawing: Drawing, sitePoint: Point, visible: ReadonlySet<str
     [...drawing.parts].reverse().filter(part => part.layer === layer.id && contains(part.siteOutline, sitePoint))
   );
 }
+
+/**
+ * Rubber-band selection against ONE edition's current geometry. The previous
+ * edition overlay is a separate catalog drawing and is never passed here, and
+ * only layers in `visible` participate. Matches follow layer/component z
+ * order, like `hit`. Boundary tangency never matches (see `boxOverlaps`).
+ */
+export function boxSelect(drawing: Drawing, box: Box, visible: ReadonlySet<string>): Component[] {
+  return [...drawing.layers].reverse()
+    .filter(layer => visible.has(layer.id))
+    .flatMap(layer =>
+      [...drawing.parts].reverse()
+        .filter(part => part.layer === layer.id && boxOverlaps(part.siteOutline, box))
+    );
+}
+
+/** Alias for callers that prefer the "box hit" vocabulary. */
+export const boxHit = boxSelect;
+/** Alias for callers that name the operation "select by box". */
+export const selectByBox = boxSelect;

@@ -32,10 +32,17 @@ aside { display: grid; gap: 1rem; align-content: start; }
 .layers { border-top: 1px solid var(--border); }
 fieldset { padding: .2rem .5rem .45rem; border: 1px solid var(--border); }
 #layers { display: flex; gap: .8rem; flex-wrap: wrap; }
-#plan { display: block; width: 100%; height: clamp(20rem, 50vw, 34rem); background: #0d1b25; cursor: crosshair; }
+#plan { display: block; width: 100%; height: clamp(20rem, 50vw, 34rem); background: #0d1b25; cursor: crosshair; touch-action: none; }
 #plan polygon { vector-effect: non-scaling-stroke; stroke-width: 2px; }
 #prior polygon { stroke-dasharray: 5 4; opacity: .6; }
 #parts polygon[data-selected] { stroke: #fff; stroke-width: 3px; }
+#parts polygon[data-batch] { stroke: var(--accent); stroke-width: 3px; }
+#rubber { fill: #75ddd11f; stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.hint { font-size: .82rem; }
+.divider { border: 0; border-top: 1px solid var(--border); margin: .9rem 0; }
+.batch-list { list-style: none; margin: .35rem 0; padding: 0; max-height: 9rem; overflow: auto; }
+.batch-list li { padding: .18rem 0; font-size: .85rem; color: var(--muted); border-top: 1px solid #223641; }
+.batch-list li:first-child { border-top: 0; }
 button, select, input {
   font: inherit; color: inherit; padding: .32rem .48rem;
   border: 1px solid var(--border); border-radius: .3rem; background: #14232c;

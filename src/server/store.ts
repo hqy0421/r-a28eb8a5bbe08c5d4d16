@@ -4,7 +4,9 @@ import { randomUUID } from "node:crypto";
 import { address, compile, drawing, id, resolve, target } from "../drawings/catalog.ts";
 import type { EditionInput, Target } from "../drawings/catalog.ts";
 import { activeDrawings, clashes } from "../review/assessment.ts";
-import type { ReviewState } from "../review/assessment.ts";
+import type { ReviewState, ReviewSession } from "../review/assessment.ts";
+import { batchRequestFromBody, prepareBatch } from "../review/batch.ts";
+import type { PreparedBatch } from "../review/batch.ts";
 import { issue } from "../release/package.ts";
 import type { IssuedPackage } from "../release/package.ts";
 
@@ -38,7 +40,9 @@ function seedWorkspace(seed: Seed): Workspace {
       note: "Approved in the opening coordination round."
     };
   });
-  const workspace = { catalog, active: seed.active, reviews, resolutions: [], packages: [], generation: reviews.length };
+  const workspace: Workspace = {
+    catalog, active: seed.active, reviews, resolutions: [], sessions: [], packages: [], generation: reviews.length
+  };
   activeDrawings(workspace);
   return workspace;
 }
@@ -52,7 +56,33 @@ function readWorkspace(file: string): Workspace | undefined {
 }
 
 type Body = Record<string, unknown>;
-export type Command = "import" | "select" | "review" | "resolve" | "issue";
+export type Command =
+  | "import"
+  | "select"
+  | "review"
+  | "review-batch"
+  | "batch-review"
+  | "reviewBatch"
+  | "batchReview"
+  | "batch"
+  | "resolve"
+  | "issue";
+
+export interface BatchCommitResult {
+  sessionId: string;
+  session: string;
+  batchId: string;
+  serial: number;
+  count: number;
+  targets: string[];
+  sessionRecord: ReviewSession;
+  reviews: PreparedBatch["reviews"];
+}
+
+function bodyHasBatchPayload(body: Body): boolean {
+  return ["targets", "items", "components", "entries", "box", "rect", "selectionBox", "frame", "selection"]
+    .some(key => body[key] !== undefined);
+}
 
 function note(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > 1000) {
@@ -68,6 +98,7 @@ export class Store {
   constructor(file: string, seed: Seed) {
     this.file = file;
     this.state = readWorkspace(file) ?? seedWorkspace(seed);
+    if (!Array.isArray(this.state.sessions)) this.state.sessions = [];
   }
 
   snapshot(): Workspace { return structuredClone(this.state); }
@@ -84,11 +115,38 @@ export class Store {
     this.state = next;
   }
 
+  /**
+   * Validates and persists one joint-review batch. All revalidation happens
+   * against the cloned snapshot and every push happens only after the full
+   * batch is prepared, so a rejected batch leaves the workspace untouched.
+   */
+  private commitBatch(state: Workspace, body: Body, serial: number): BatchCommitResult {
+    const request = batchRequestFromBody(state, body);
+    const prepared = prepareBatch(state, {
+      ...request,
+      serial,
+      recordedAt: new Date().toISOString()
+    });
+    state.sessions.push(prepared.session);
+    state.reviews.push(...prepared.reviews);
+    return {
+      sessionId: prepared.session.id,
+      session: prepared.session.id,
+      batchId: prepared.session.id,
+      serial,
+      count: prepared.reviews.length,
+      targets: prepared.session.targets.map(target => `${target.sheet}/${target.edition}/${target.component}`),
+      sessionRecord: prepared.session,
+      reviews: prepared.reviews
+    };
+  }
+
   apply(command: Command, body: Body) {
     if (body.generation !== this.state.generation) throw new StaleGeneration();
     const state = this.snapshot();
     const serial = state.generation + 1;
     let issued: IssuedPackage | undefined;
+    let batch: BatchCommitResult | undefined;
 
     switch (command) {
       case "import": {
@@ -105,6 +163,10 @@ export class Store {
         break;
       }
       case "review": {
+        if (bodyHasBatchPayload(body)) {
+          batch = this.commitBatch(state, body, serial);
+          break;
+        }
         const ref = target(body.target);
         const found = resolve(state.catalog, ref);
         if (!found || state.active[ref.sheet] !== ref.edition || found.part.fingerprint !== body.fingerprint) {
@@ -113,6 +175,14 @@ export class Store {
         const decision = body.decision;
         if (decision !== "accepted" && decision !== "revise") throw new Error("Invalid review decision");
         state.reviews.push({ serial, target: ref, fingerprint: found.part.fingerprint, note: note(body.note), decision });
+        break;
+      }
+      case "review-batch":
+      case "batch-review":
+      case "reviewBatch":
+      case "batchReview":
+      case "batch": {
+        batch = this.commitBatch(state, body, serial);
         break;
       }
       case "resolve": {
@@ -129,6 +199,6 @@ export class Store {
     }
     state.generation = serial;
     this.save(state);
-    return { generation: serial, issued: issued?.id };
+    return { generation: serial, issued: issued?.id, ...(batch ?? {}) };
   }
 }

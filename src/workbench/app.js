@@ -7,9 +7,13 @@ let candidate;
 let current;
 let previous;
 let selected;
+let batchParts = [];
+let batchIds = new Set();
+let drag = null;
 let busy = false;
 let loadToken = 0;
 let hitToken = 0;
+let boxToken = 0;
 let hidden = new Set();
 const blockerLabel = {
   review: "Review required",
@@ -49,6 +53,8 @@ function updateButtons() {
   el("import-file").disabled = busy || !workspace;
   el("activate").disabled = busy || !displayed || active;
   el("save-review").disabled = busy || !active || !selected;
+  el("save-batch").disabled = busy || !active || batchIds.size === 0;
+  el("clear-batch").disabled = busy || batchIds.size === 0;
   el("issue").disabled = busy || !candidate?.canIssue;
   for (const button of el("clashes").querySelectorAll("button")) button.disabled = busy;
 }
@@ -70,12 +76,13 @@ async function write(command, body, message, onSaved) {
   }
 }
 
-function drawShape(target, part, color, isSelected, ghost) {
+function drawShape(target, part, color, isSelected, ghost, isBatch) {
   const polygon = document.createElementNS(svgNS, "polygon");
   polygon.setAttribute("points", part.siteOutline.map(point => point.join(",")).join(" "));
   polygon.setAttribute("stroke", color);
   polygon.setAttribute("fill", ghost ? "none" : `${color}42`);
   if (isSelected) polygon.setAttribute("data-selected", "");
+  if (isBatch) polygon.setAttribute("data-batch", "");
   const title = document.createElementNS(svgNS, "title");
   title.textContent = part.label;
   polygon.append(title);
@@ -104,11 +111,12 @@ function renderPlan() {
       drawShape(priorGroup, part, "#c2d3d8", false, true);
     }
     for (const part of current.parts.filter(item => item.layer === layer.id)) {
-      drawShape(currentGroup, part, layer.color, selected?.id === part.id, false);
+      drawShape(currentGroup, part, layer.color, selected?.id === part.id, false, batchIds.has(part.id));
       componentMenu.add(new Option(part.label, part.id));
     }
   }
   componentMenu.value = selected?.id ?? "";
+  updateRubberVisibility();
 }
 
 function bounds(points) {
@@ -137,6 +145,11 @@ function renderComponent() {
     detail.append(node("p", basis
       ? `${basis.decision} · source ${address(basis.target)} #${basis.serial} · ${basis.note}`
       : workspace.active[sheet] === edition ? "Awaiting review" : "Edition outside the release candidate"));
+    const sessionId = basis?.sessionId ?? basis?.session;
+    const session = sessionId ? workspace?.sessions?.find(item => item.id === sessionId) : undefined;
+    if (session) {
+      detail.append(node("p", `Same joint review #${session.serial} (${session.id.slice(0, 8)}) covers ${session.targets.length} components; this component fingerprint ${selected.fingerprint.slice(0, 12)}…`));
+    }
     for (const link of selected.refs) detail.append(node("p", `Reference ${address(link)}`));
     const fingerprint = node("small", `Geometry ${selected.fingerprint}`);
     fingerprint.className = "muted";
@@ -156,11 +169,17 @@ function renderLayers() {
     label.prepend(box, " ");
     box.addEventListener("change", () => {
       hitToken++;
+      boxToken++;
       if (box.checked) hidden.delete(layer.id);
-      else hidden.add(layer.id);
-      if (selected?.layer === layer.id && !box.checked) selected = undefined;
+      else {
+        hidden.add(layer.id);
+        if (selected?.layer === layer.id) selected = undefined;
+        batchParts = batchParts.filter(part => part.layer !== layer.id);
+        batchIds = new Set(batchParts.map(part => part.id));
+      }
       renderPlan();
       renderComponent();
+      renderBatch();
     });
     layers.append(label);
   }
@@ -168,20 +187,118 @@ function renderLayers() {
 
 async function loadDrawing(restoreComponent, token = ++loadToken) {
   hitToken++;
+  boxToken++;
   const query = new URLSearchParams({ sheet: el("sheet").value, edition: el("edition").value });
   const result = await request(`/api/drawing?${query}`);
   if (token !== loadToken) return;
   hitToken++;
+  boxToken++;
   const changed = !current || current.sheet !== result.drawing.sheet || current.edition !== result.drawing.edition;
   if (changed) {
     hidden = new Set();
     el("review").elements.note.value = "";
+    el("batch-review").elements.note.value = "";
+    batchParts = [];
+    batchIds = new Set();
+    drag = null;
+    const rubber = el("rubber");
+    if (rubber) rubber.style.display = "none";
   }
   ({ drawing: current, previous } = result);
   selected = current.parts.find(part => part.id === restoreComponent && !hidden.has(part.layer));
   renderLayers();
   renderPlan();
   renderComponent();
+  renderBatch();
+}
+
+function renderBatch() {
+  const count = el("batch-count");
+  const list = el("batch-list");
+  if (count) {
+    count.textContent = batchParts.length
+      ? `${batchParts.length} component${batchParts.length === 1 ? "" : "s"} box-selected on visible layers. One conclusion will be recorded for all of them in a single joint review.`
+      : "No batch selected. Drag a box across the current drawing: previous-edition overlay outlines and hidden layers are excluded, and edge-only contact does not select.";
+  }
+  if (list) {
+    list.replaceChildren(...batchParts.map(part => {
+      const item = node("li", `${part.label} · ${current ? address({ sheet: current.sheet, edition: current.edition, component: part.id }) : part.id}`);
+      return item;
+    }));
+  }
+  updateButtons();
+}
+
+function updateRubber(x, y, width, height) {
+  const rubber = el("rubber");
+  if (!rubber) return;
+  rubber.setAttribute("x", String(x));
+  rubber.setAttribute("y", String(y));
+  rubber.setAttribute("width", String(Math.max(0, width)));
+  rubber.setAttribute("height", String(Math.max(0, height)));
+  rubber.style.display = width > 0 && height > 0 ? "" : "none";
+}
+
+function updateRubberVisibility() {
+  if (!drag) el("rubber").style.display = "none";
+}
+
+function planPoint(event) {
+  const ctm = el("plan").getScreenCTM();
+  if (!ctm) return null;
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(ctm.inverse());
+  return [point.x, point.y];
+}
+
+async function selectAtPoint(point) {
+  if (!current) return;
+  const token = ++hitToken;
+  const [x, y] = point;
+  const { sheet, edition, layers } = current;
+  const query = new URLSearchParams({ sheet, edition, x: String(x), y: String(y) });
+  for (const layer of layers) if (!hidden.has(layer.id)) query.append("layer", layer.id);
+  try {
+    const result = await request(`/api/hit?${query}`);
+    if (token !== hitToken) return;
+    selected = result.parts[0];
+    batchParts = [];
+    batchIds = new Set();
+    renderPlan();
+    renderComponent();
+    renderBatch();
+  } catch (error) {
+    if (token === hitToken) say(error.message, true);
+  }
+}
+
+async function boxSelectAt(start, end) {
+  if (!current) return;
+  const token = ++boxToken;
+  const x1 = Math.min(start[0], end[0]);
+  const y1 = Math.min(start[1], end[1]);
+  const x2 = Math.max(start[0], end[0]);
+  const y2 = Math.max(start[1], end[1]);
+  if (x2 - x1 <= 1e-6 || y2 - y1 <= 1e-6) return;
+  const query = new URLSearchParams({
+    sheet: current.sheet, edition: current.edition,
+    x1: String(x1), y1: String(y1), x2: String(x2), y2: String(y2)
+  });
+  for (const layer of current.layers) if (!hidden.has(layer.id)) query.append("layer", layer.id);
+  try {
+    const result = await request(`/api/box?${query}`);
+    if (token !== boxToken) return;
+    batchParts = result.parts;
+    batchIds = new Set(batchParts.map(part => part.id));
+    selected = undefined;
+    renderPlan();
+    renderComponent();
+    renderBatch();
+    say(batchParts.length
+      ? `Box selected ${batchParts.length} component${batchParts.length === 1 ? "" : "s"}. Add one shared conclusion below.`
+      : "Box matched no component: only positive-area overlap with visible current-edition outlines selects; boundary tangency does not.");
+  } catch (error) {
+    if (token === boxToken) say(error.message, true);
+  }
 }
 
 function renderEditions(preferred) {
@@ -266,24 +383,43 @@ async function refresh() {
   await loadDrawing(part, token);
 }
 
-el("plan").addEventListener("click", async event => {
-  if (!current) return;
-  const token = ++hitToken;
-  const { sheet, edition, layers } = current;
-  const transform = el("plan").getScreenCTM();
-  if (!transform) return;
-  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
-  const query = new URLSearchParams({ sheet, edition, x: point.x, y: point.y });
-  for (const layer of layers) if (!hidden.has(layer.id)) query.append("layer", layer.id);
-  try {
-    const result = await request(`/api/hit?${query}`);
-    if (token !== hitToken) return;
-    selected = result.parts[0];
-    renderPlan();
-    renderComponent();
-  } catch (error) {
-    if (token === hitToken) say(error.message, true);
+el("plan").addEventListener("pointerdown", event => {
+  if (!current || event.button !== 0) return;
+  const point = planPoint(event);
+  if (!point) return;
+  drag = { pointerId: event.pointerId, start: point, current: point, clientX: event.clientX, clientY: event.clientY, moved: false };
+  try { el("plan").setPointerCapture(event.pointerId); } catch { /* capture is best-effort */ }
+  updateRubber(point[0], point[1], 0, 0);
+});
+
+el("plan").addEventListener("pointermove", event => {
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const point = planPoint(event);
+  if (!point) return;
+  if (Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) > 4) drag.moved = true;
+  drag.current = point;
+  updateRubber(
+    Math.min(drag.start[0], point[0]), Math.min(drag.start[1], point[1]),
+    Math.abs(point[0] - drag.start[0]), Math.abs(point[1] - drag.start[1])
+  );
+});
+
+async function finishPointer(event) {
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const gesture = drag;
+  drag = null;
+  updateRubber(0, 0, 0, 0);
+  const point = planPoint(event) ?? gesture.current;
+  if (!gesture.moved) {
+    await selectAtPoint(point);
+  } else {
+    await boxSelectAt(gesture.start, point);
   }
+}
+el("plan").addEventListener("pointerup", finishPointer);
+el("plan").addEventListener("pointercancel", () => {
+  drag = null;
+  updateRubber(0, 0, 0, 0);
 });
 
 const report = error => say(error.message, true);
@@ -309,6 +445,33 @@ el("review").addEventListener("submit", event => {
     target: { sheet, edition, component: selected.id }, fingerprint: selected.fingerprint,
     decision: form.get("decision"), note: form.get("note")
   }, "Conclusion recorded.", () => { el("review").elements.note.value = ""; });
+});
+el("batch-review").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!current || batchParts.length === 0) return;
+  const form = event.currentTarget;
+  const noteValue = form.elements.note.value;
+  const targets = batchParts.map(part => ({
+    sheet: current.sheet, edition: current.edition, component: part.id, fingerprint: part.fingerprint
+  }));
+  const count = targets.length;
+  void write("review-batch", {
+    targets,
+    decision: form.elements.decision.value,
+    note: noteValue
+  }, `Recorded the same conclusion for ${count} components in one joint review.`, () => {
+    form.elements.note.value = "";
+    batchParts = [];
+    batchIds = new Set();
+    renderPlan();
+    renderBatch();
+  });
+});
+el("clear-batch").addEventListener("click", () => {
+  batchParts = [];
+  batchIds = new Set();
+  renderPlan();
+  renderBatch();
 });
 el("issue").addEventListener("click", () => { void write("issue", {}, "Review package issued."); });
 el("import-file").addEventListener("change", async event => {

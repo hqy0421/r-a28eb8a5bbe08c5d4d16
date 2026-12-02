@@ -8,13 +8,27 @@ export interface Review {
   fingerprint: string;
   decision: "accepted" | "revise";
   note: string;
+  /** Shared joint-review session for a batch submission; absent on legacy single reviews. */
+  sessionId?: string;
+  /** Alias of `sessionId` for callers that read the session link as `session`. */
+  session?: string;
 }
 export interface ClashResolution { serial: number; clash: string; note: string }
+export interface ReviewSession {
+  id: string;
+  /** Workspace generation / command serial shared by every review in this session. */
+  serial: number;
+  decision: Review["decision"];
+  note: string;
+  targets: Target[];
+  recordedAt?: string;
+}
 export interface ReviewState {
   catalog: Drawing[];
   active: Record<string, string>;
   reviews: Review[];
   resolutions: ClashResolution[];
+  sessions: ReviewSession[];
 }
 export interface Clash { id: string; ends: [Target, Target] }
 

@@ -3,8 +3,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { resolve as filesystemPath } from "node:path";
 import { pathToFileURL } from "node:url";
-import { drawing, hit, previous } from "../drawings/catalog.ts";
+import { drawing, hit, previous, boxSelect } from "../drawings/catalog.ts";
 import { prepare, manifest, evidenceIndex } from "../release/package.ts";
+import { describeSession, parseBox, boxRequestFromBody } from "../review/batch.ts";
 import { Store, StaleGeneration } from "./store.ts";
 import type { Command, Seed } from "./store.ts";
 
@@ -34,7 +35,21 @@ async function readBody(req: IncomingMessage) {
   return body as Record<string, unknown>;
 }
 
-const commands = new Set(["/api/import", "/api/select", "/api/review", "/api/resolve", "/api/issue"]);
+const commands = new Set([
+  "/api/import",
+  "/api/select",
+  "/api/review",
+  "/api/review-batch",
+  "/api/batch-review",
+  "/api/reviewBatch",
+  "/api/batchReview",
+  "/api/batch",
+  "/api/resolve",
+  "/api/issue"
+]);
+
+/** Read-only box selection routes (GET query form and POST body form). */
+const boxRoutes = new Set(["/api/box", "/api/select-box", "/api/selection"]);
 
 export function createApp(file: string) {
   const store = new Store(file, seed);
@@ -53,10 +68,10 @@ export function createApp(file: string) {
 
         const state = store.snapshot();
         if (pathname === "/api/workspace") {
-          const { catalog, active, generation } = state;
+          const { catalog, active, generation, sessions } = state;
           return json(res, 200, {
             catalog: catalog.map(({ sheet, edition, title, discipline }) => ({ sheet, edition, title, discipline })),
-            active, generation, packages: manifest(state.packages)
+            active, generation, sessions, packages: manifest(state.packages)
           });
         }
         if (pathname === "/api/preview") return json(res, 200, prepare(state, state.generation));
@@ -73,6 +88,53 @@ export function createApp(file: string) {
           return json(res, 200, { parts: hit(found, [Number(coords[0]), Number(coords[1])],
             new Set(searchParams.getAll("layer"))) });
         }
+        if (pathname === "/api/box" || pathname === "/api/select-box" || pathname === "/api/selection") {
+          const found = drawing(state.catalog, searchParams.get("sheet") ?? "", searchParams.get("edition") ?? "");
+          if (!found) return json(res, 404, { error: "Drawing edition not found" });
+          const corners = ["x1", "y1", "x2", "y2"].map(name => searchParams.get(name));
+          let box;
+          if (corners.every(value => value !== null && value.trim() !== "" && Number.isFinite(Number(value)))) {
+            box = parseBox(corners.map(Number));
+          } else {
+            const x = searchParams.get("x");
+            const y = searchParams.get("y");
+            const width = searchParams.get("width");
+            const height = searchParams.get("height");
+            if ([x, y, width, height].some(value => value === null || !Number.isFinite(Number(value)))) {
+              return json(res, 400, { error: "Selection box coordinates required" });
+            }
+            box = parseBox({ x: Number(x), y: Number(y), width: Number(width), height: Number(height) });
+          }
+          if (!box) return json(res, 400, { error: "Invalid selection box" });
+          const layerParams = searchParams.getAll("layer");
+          const layersParam = searchParams.get("layers");
+          const layers = layerParams.length
+            ? layerParams
+            : layersParam ? layersParam.split(",").map(item => item.trim()).filter(Boolean) : [];
+          // No explicit layer filter means every layer of the requested edition is eligible.
+          const visible = new Set(layers.length ? layers : found.layers.map(layer => layer.id));
+          return json(res, 200, { parts: boxSelect(found, box, visible) });
+        }
+        if (pathname === "/api/sessions" || pathname === "/api/batches") {
+          return json(res, 200, { sessions: state.sessions.map(session => describeSession(state, session)),
+            batches: state.sessions.map(session => describeSession(state, session)) });
+        }
+        const sessionPath = /^\/api\/(?:sessions|batches)\/([A-Za-z0-9_-]+)$/.exec(pathname);
+        if (sessionPath) {
+          const session = state.sessions.find(item => item.id === sessionPath[1]);
+          if (!session) return json(res, 404, { error: "Review session not found" });
+          return json(res, 200, describeSession(state, session));
+        }
+        if (pathname === "/api/reviews") {
+          const sheet = searchParams.get("sheet");
+          const edition = searchParams.get("edition");
+          const component = searchParams.get("component");
+          const reviews = state.reviews.filter(review =>
+            (!sheet || review.target.sheet === sheet) &&
+            (!edition || review.target.edition === edition) &&
+            (!component || review.target.component === component));
+          return json(res, 200, { reviews });
+        }
         const packagePath = /^\/api\/releases\/([a-f\d]{64})(\/evidence)?$/.exec(pathname);
         if (packagePath) {
           const record = state.packages.find(pkg => pkg.id === packagePath[1]);
@@ -80,6 +142,17 @@ export function createApp(file: string) {
           if (packagePath[2]) return json(res, 200, evidenceIndex(record));
           return json(res, 200, record, { "Content-Disposition": `attachment; filename="sheetverdict-${record.id.slice(0, 12)}.json"` });
         }
+      } else if (req.method === "POST" && boxRoutes.has(pathname)) {
+        const body = await readBody(req);
+        const state = store.snapshot();
+        const request = boxRequestFromBody(body);
+        if (!request || !request.sheet || !request.edition) {
+          return json(res, 400, { error: "Selection box with sheet and edition required" });
+        }
+        const found = drawing(state.catalog, request.sheet, request.edition);
+        if (!found) return json(res, 404, { error: "Drawing edition not found" });
+        const visible = new Set(request.layers?.length ? request.layers : found.layers.map(layer => layer.id));
+        return json(res, 200, { parts: boxSelect(found, request.box, visible) });
       } else if (req.method === "POST" && commands.has(pathname)) {
         const body = await readBody(req);
         return json(res, 200, store.apply(pathname.slice(5) as Command, body));

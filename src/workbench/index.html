@@ -31,9 +31,11 @@
         </pattern></defs>
         <rect id="grid-plane" width="200" height="130" fill="url(#grid)"/>
         <g id="prior"></g><g id="parts"></g>
+        <rect id="rubber" class="rubber-band" x="0" y="0" width="0" height="0" style="display:none" pointer-events="none"/>
       </svg>
       <div class="toolbar">
         <label>Visible component <select id="visible-component"><option value="">Choose a component</option></select></label>
+        <span class="muted hint">Drag a rectangle on the plan to box-select a batch · click a component to inspect it</span>
         <label>Load vector edition <input id="import-file" type="file" accept=".json,application/json"></label>
       </div>
       <section aria-labelledby="review-heading" class="panel detail">
@@ -43,6 +45,16 @@
           <label>Conclusion <select name="decision"><option value="accepted">Accept</option><option value="revise">Send for revision</option></select></label>
           <label>Review note <input name="note" required maxlength="1000"></label>
           <button id="save-review">Record conclusion</button>
+        </form>
+        <hr class="divider">
+        <h3 id="batch-heading">Box-select batch · one joint conclusion</h3>
+        <p id="batch-count" class="muted">No batch selected. Drag a box across the current drawing: previous-edition overlay outlines and hidden layers are excluded, and edge-only contact does not select.</p>
+        <ul id="batch-list" class="batch-list" aria-label="Box-selected components"></ul>
+        <form id="batch-review">
+          <label>Shared conclusion <select name="decision"><option value="accepted">Accept all</option><option value="revise">Send all for revision</option></select></label>
+          <label>Joint review note <input name="note" required maxlength="1000" placeholder="Same conclusion recorded for every selected component"></label>
+          <button id="save-batch" type="submit">Record same conclusion for batch</button>
+          <button id="clear-batch" type="button">Clear box selection</button>
         </form>
       </section>
     </section>

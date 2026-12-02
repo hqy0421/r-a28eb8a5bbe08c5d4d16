@@ -4,7 +4,12 @@ import type { ReviewState } from "../review/assessment.ts";
 
 export function prepare(state: ReviewState, generation: number) {
   const result = closure(state);
-  return { generation, ...result, canIssue: result.selected.length > 0 && result.blockers.length === 0 };
+  return {
+    generation,
+    sessions: state.sessions,
+    ...result,
+    canIssue: result.selected.length > 0 && result.blockers.length === 0
+  };
 }
 
 export function issue(state: ReviewState, generation: number, issuedAt: string) {
@@ -15,6 +20,7 @@ export function issue(state: ReviewState, generation: number, issuedAt: string) 
     generation,
     issuedAt,
     drawings: candidate.selected,
+    sessions: state.sessions,
     components: candidate.rows.map(row => ({
       target: row.target,
       siteOutline: row.part.siteOutline,
